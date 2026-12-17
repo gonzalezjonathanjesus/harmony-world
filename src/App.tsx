@@ -27,6 +27,7 @@ export function App() {
     try {
       await engine.start();
       setScreen(to);
+      window.scrollTo(0, 0);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setError(
@@ -42,6 +43,7 @@ export function App() {
   const back = () => {
     engine.stopDrone();
     setScreen('home');
+    window.scrollTo(0, 0);
   };
 
   return (
@@ -69,12 +71,39 @@ export function App() {
             <div>
               <p className="tag">Fase 0 · prototipo</p>
               <h2>Escuchá, cantá y mirá tu voz en tiempo real.</h2>
-              <p className="lead">
-                Esta primera versión prueba que el micrófono detecta bien tu voz. Usá auriculares: si el sonido del parlante entra al
-                micrófono, la app se confunde.
-              </p>
+              <p className="lead">Esta primera versión prueba que el micrófono detecta bien tu voz. Empezá por medir tu rango y seguí con el afinador guiado.</p>
             </div>
           </section>
+
+          <div className="listen">
+            <span>¿Cómo vas a escuchar?</span>
+            <div className="segmented" role="radiogroup" aria-label="Salida de audio">
+              {(
+                [
+                  ['headphones', 'Auriculares'],
+                  ['speaker', 'Parlante del celu'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  role="radio"
+                  aria-checked={s.inputMode === mode}
+                  className={s.inputMode === mode ? 'sel' : ''}
+                  onClick={() => {
+                    updateSettings({ inputMode: mode });
+                    engine.setInputMode(mode);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="tip">
+              {s.inputMode === 'headphones'
+                ? 'La opción más precisa: el micrófono escucha solo tu voz.'
+                : 'El dron suena más fuerte y brillante, y el celu filtra su propio sonido del micrófono. Si la nota salta o se confunde, probá con auriculares.'}
+            </p>
+          </div>
 
           {error && <p className="error" role="alert">{error}</p>}
 

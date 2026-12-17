@@ -58,3 +58,17 @@ describe('music', () => {
     expect(scoreRound(40, 6000)).toBe(10);
   });
 });
+
+import { degreeMidi } from '../src/components/GuidedPanel';
+describe('modo guiado', () => {
+  it('ubica los grados dentro del rango', () => {
+    for (const tonic of [0, 5, 9, 11]) for (const step of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const m = degreeMidi(step, tonic, 48, 72);
+      expect(m).toBeGreaterThanOrEqual(48);
+      expect(m).toBeLessThanOrEqual(72);
+    }
+  });
+  it('el 8 es una octava sobre el 1', () => {
+    expect(degreeMidi(8, 0, 48, 72) - degreeMidi(1, 0, 48, 72)).toBe(12);
+  });
+});

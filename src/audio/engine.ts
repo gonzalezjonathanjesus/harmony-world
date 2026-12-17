@@ -2,6 +2,7 @@
 
 import workletUrl from './pitch.worklet.ts?worker&url';
 import { midiToFreq } from './music';
+import { getSettings, type InputMode } from '../store';
 
 export interface PitchFrame {
   /** Frecuencia suavizada en Hz (0 = silencio o sin nota clara). */
@@ -23,7 +24,10 @@ class AudioEngine {
   private silentFrames = 0;
   private master: GainNode | null = null;
   private drone: { stop: () => void; gain: GainNode } | null = null;
-  private droneVolume = 0.5;
+  private droneVolume = 0.8;
+  private source: MediaStreamAudioSourceNode | null = null;
+  private inputMode: InputMode = 'headphones';
+  private droneArgs: [number, number] | null = null;
   ready = false;
 
   /** Debe llamarse desde un toque/clic del usuario (requisito de los navegadores). */
@@ -35,23 +39,48 @@ class AudioEngine {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Este navegador no permite usar el micrófono. Abrí la app con https o desde localhost.');
     }
+    const settings = getSettings();
+    this.droneVolume = settings.droneVolume;
+    this.inputMode = settings.inputMode;
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     this.ctx = ctx;
     this.master = ctx.createGain();
-    this.master.gain.value = 0.9;
+    this.master.gain.value = 1;
     const comp = ctx.createDynamicsCompressor();
     this.master.connect(comp).connect(ctx.destination);
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-    });
     await ctx.audioWorklet.addModule(workletUrl);
-    const src = ctx.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(ctx, 'pitch-processor', { numberOfInputs: 1, numberOfOutputs: 0 });
     this.node.port.onmessage = (e) => this.handle(e.data);
-    src.connect(this.node);
+    await this.openMic();
     await ctx.resume();
     this.ready = true;
+  }
+
+  /**
+   * Auriculares: señal cruda del micrófono (más precisa).
+   * Parlante: cancelación de eco del sistema, para que el dron y las notas guía
+   * que salen del parlante no se mezclen con tu voz.
+   */
+  private async openMic() {
+    if (!this.ctx || !this.node) return;
+    this.source?.disconnect();
+    this.stream?.getTracks().forEach((t) => t.stop());
+    const speaker = this.inputMode === 'speaker';
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: speaker, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+    });
+    this.source = this.ctx.createMediaStreamSource(this.stream);
+    this.source.connect(this.node);
+    // Con parlante sube un poco el umbral de silencio para ignorar restos del dron.
+    this.node.port.postMessage({ gate: speaker ? 0.012 : 0.008 });
+  }
+
+  async setInputMode(mode: InputMode) {
+    this.inputMode = mode;
+    if (!this.ready) return;
+    await this.openMic();
+    if (this.drone && this.droneArgs) this.startDrone(...this.droneArgs);
   }
 
   private handle(d: { freq: number; clarity: number; rms: number }) {
@@ -88,13 +117,16 @@ class AudioEngine {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     this.stopDrone();
+    this.droneArgs = [tonicPc, octave];
+    const speaker = this.inputMode === 'speaker';
     const root = 12 * (octave + 1) + tonicPc;
+    const level = (speaker ? 0.45 : 0.28) * this.droneVolume;
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    gain.gain.linearRampToValueAtTime(0.12 * this.droneVolume, ctx.currentTime + 1.2);
+    gain.gain.linearRampToValueAtTime(level, ctx.currentTime + 1.2);
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 700;
+    filter.frequency.value = speaker ? 2200 : 1400;
     filter.Q.value = 0.7;
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
@@ -104,11 +136,11 @@ class AudioEngine {
     filter.connect(gain).connect(this.master);
 
     const oscs: OscillatorNode[] = [lfo];
-    const voices: [number, number][] = [
-      [root, 1],
-      [root + 7, 0.55],
-      [root - 12, 0.6],
-    ];
+    // Los parlantes de celular casi no reproducen graves: en ese modo no hay sub-octava
+    // y se suma la octava de arriba para que el dron se escuche.
+    const voices: [number, number][] = speaker
+      ? [[root, 1], [root + 7, 0.5], [root + 12, 0.7]]
+      : [[root, 1], [root + 7, 0.5], [root + 12, 0.35], [root - 12, 0.5]];
     for (const [m, amp] of voices) {
       for (const det of [-6, 6]) {
         const o = ctx.createOscillator();
@@ -146,12 +178,13 @@ class AudioEngine {
   setDroneVolume(v: number) {
     this.droneVolume = v;
     if (this.drone && this.ctx) {
-      this.drone.gain.gain.setTargetAtTime(0.12 * v, this.ctx.currentTime, 0.1);
+      const base = this.inputMode === 'speaker' ? 0.45 : 0.28;
+      this.drone.gain.gain.setTargetAtTime(base * v, this.ctx.currentTime, 0.1);
     }
   }
 
   /** Nota guía con timbre suave tipo piano eléctrico. */
-  playNote(midi: number, duration = 1.4, volume = 0.5) {
+  playNote(midi: number, duration = 1.4, volume = 0.8) {
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
     const t = ctx.currentTime + 0.02;

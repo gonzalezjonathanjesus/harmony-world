@@ -3,7 +3,11 @@
 import { useSyncExternalStore } from 'react';
 import type { Notation } from './audio/music';
 
+export type InputMode = 'headphones' | 'speaker';
+
 export interface Settings {
+  inputMode: InputMode;
+  tunerMode: 'guided' | 'free';
   notation: Notation;
   /** Tónica del dron (0 = Do … 11 = Si). */
   tonic: number;
@@ -14,7 +18,7 @@ export interface Settings {
 }
 
 const KEY = 'harmony-world:settings:v1';
-const defaults: Settings = { notation: 'latin', tonic: 0, droneVolume: 0.5, range: null, bestMatch: 0 };
+const defaults: Settings = { inputMode: 'headphones', tunerMode: 'guided', notation: 'latin', tonic: 0, droneVolume: 0.8, range: null, bestMatch: 0 };
 
 function load(): Settings {
   try {
